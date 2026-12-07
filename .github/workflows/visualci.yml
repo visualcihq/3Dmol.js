@@ -1,0 +1,51 @@
+name: VisualCI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  renders:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Create apparmor profile
+        run: |
+          cat > /tmp/chrome-dev-builds  << EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile chrome.dev /@{HOME}/.cache/puppeteer/chrome/**/chrome flags=(unconfined) {
+          userns,
+          include if exists <local/chrome>
+          }
+          EOF
+      - run: sudo cp /tmp/chrome-dev-builds /etc/apparmor.d/
+      - name: Reload apparmor
+        run: sudo service apparmor reload
+      - name: Install Dependencies & Build 3dmol.js
+        run: npm ci
+
+      # glcheck captures a render for every test without a reference image, so
+      # an empty reference directory gets a fresh render of each test.
+      - name: Render the API documentation examples
+        run: |
+          npm run generate:glcheck
+          mkdir visualci-out
+          npx glcheck --config ./tests/glcheck/glcheck.config.json \
+            --reference-image-dir visualci-out --capture-missing true \
+            --only 'tests/glcheck/render-tests/*_ts_*.html'
+          sleep 2
+          ls visualci-out | wc -l
+
+      - uses: DocSpring/visualci/clients/github-action@v0.2.35
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: visualci-out
